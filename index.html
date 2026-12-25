@@ -61,6 +61,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
 .bp{background:var(--ac);color:#fff;width:100%;box-shadow:0 3px 10px rgba(26,86,219,0.3);}
 .bs{background:#0a7c3e;color:#fff;width:100%;}
 .bd2{background:#fee2e2;border:1.5px solid var(--dn);color:var(--dn);padding:7px 12px;font-size:11px;}
+#editModeBanner~#tab-new #clearFormBtn,#mainApp:has(#editModeBanner) #clearFormBtn{display:none;}
 .bo{background:#fff;border:1.5px solid var(--ac);color:var(--ac);width:100%;}
 .bsm{padding:7px 14px;font-size:11px;}
 .syncbar{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:11px;font-family:'Share Tech Mono',monospace;font-weight:700;}
@@ -249,6 +250,8 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
     </div>
 
     <button class="btn bp" onclick="startTest()" style="margin-bottom:8px;">⚡ ENTER RESISTANCE VALUES</button>
+    <button class="btn" id="startRhoBtn" onclick="startTest('rho')" style="width:100%;margin-bottom:8px;background:#0f766e;color:#fff;box-shadow:0 3px 10px rgba(15,118,110,0.3);line-height:1.4;">⚡ Enter Resistance Values &amp; Show Resistivity Table</button>
+    <button class="btn bd2" id="clearFormBtn" onclick="clearNewTest()" style="width:100%;margin:10px 0 8px;padding:11px 18px;font-size:13px;">🧹 Clear All Entered Data</button>
   </div>
 
   <!-- RECORDS -->
@@ -549,6 +552,7 @@ function initApp(){
 // phone after every entry, so a crash / swipe-away / back can be resumed.
 const DRAFT_KEY='ert_draft';
 let _draftPaused=false, _draftTimer=null;
+let showRho=false; // resistivity table in data entry — only via its own button
 function _draftVal(id){const el=document.getElementById(id);return el?el.value:'';}
 function _draftIsEmpty(d){
   const f=d.form;
@@ -570,6 +574,7 @@ window.saveDraft=function(){
         measurementCount:_draftVal('measurementCount')},
       spacings:[...spacings],directions:[...directions],autoPointId:_autoPointId,
       currentTest:currentTest,
+      showRho:showRho,
       modalOpen:!!(modal&&modal.classList.contains('open')),
       pads:{}};
     // Signature drawn but not yet "Saved"
@@ -625,6 +630,7 @@ function restoreDraft(){
     directions=Array.isArray(d.directions)?[...d.directions]:[];
     renderDirs();
     currentTest=d.currentTest||null;
+    showRho=!!d.showRho;
     if(currentTest&&d.modalOpen){
       openDM();
       Object.keys(d.pads||{}).forEach(id=>{
@@ -997,7 +1003,7 @@ function renderMC(){
   </div>`;
 
   // ── Resistivity table — calculated live from the readings above ──
-  h+=`<div style="font-size:11px;color:var(--mu);text-align:center;margin:14px 0 8px;font-style:italic;">Resistivity of Soil (Ω.m) — 2 × π × Distance × Resistance<br><span style="font-size:10px;">In brackets: % variation from the previous value in the same direction</span></div><div class="etw" id="rhoLive" style="margin-bottom:14px;">${rhoTableHTML(t)}</div>`;
+  if(showRho) h+=`<div style="font-size:11px;color:var(--mu);text-align:center;margin:14px 0 8px;font-style:italic;">Resistivity of Soil (Ω.m) — 2 × π × Distance × Resistance<br><span style="font-size:10px;">In brackets: % variation from the previous value in the same direction</span></div><div class="etw" id="rhoLive" style="margin-bottom:14px;">${rhoTableHTML(t)}</div>`;
 
   // ── Signatures side by side (tester + witness) ──
   const sigBoxStyle='flex:1;min-width:0;background:var(--sf2);border:1.5px solid var(--bd);border-radius:8px;padding:10px;';
@@ -1439,6 +1445,17 @@ function resetNewTestForm(){
   clearDraft();
 }
 
+// Clear button on New Test: form, unsaved readings, signatures and saved draft
+window.clearNewTest=function(){
+  if(editingIndex>=0) return;
+  if(!confirm('Clear all data entered in this new test, including any resistance readings not yet saved?\n\nSaved tests in Records are not affected.')) return;
+  currentTest=null;
+  resetNewTestForm();
+  ['newDir','witnessName'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  window.scrollTo(0,0);
+  showToast('✔ All entered data cleared');
+};
+
 // Records
 function renderRecords(){
   const l=document.getElementById('recordsList');
@@ -1656,6 +1673,7 @@ function editRecFill(t){
 }
 
 window.startTest=function(uniqueChecked){
+  if(uniqueChecked!==true) showRho=(uniqueChecked==='rho'); // which button was pressed
   const isEdit=editingIndex>=0;
   const jn=document.getElementById('jobNumber').value.trim();
   const tn=document.getElementById('testNumber').value.trim();

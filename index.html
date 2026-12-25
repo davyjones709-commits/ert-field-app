@@ -267,6 +267,10 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
         🗑 Delete Selected
       </button>
     </div>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;padding:8px 12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;font-size:12px;color:#5b21b6;cursor:pointer;">
+      <input type="checkbox" id="incRhoPdf" autocomplete="off" style="-webkit-appearance:auto;appearance:auto;padding:0;margin:0;width:18px;height:18px;accent-color:#7c3aed;flex-shrink:0;">
+      Include Resistivity table in PDF
+    </label>
     <div id="recordsList"></div>
   </div>
 </div>
@@ -957,6 +961,10 @@ function openDM(){
   document.getElementById('dataModal').classList.add('open');
   saveDraft();
 }
+function rhoTableHTML(t){
+  return `<table class="et"><thead><tr><th class="dc">Direction</th>${t.spacings.map(s=>`<th>${s}m</th>`).join('')}</tr></thead><tbody>`+
+    t.directions.map(d=>`<tr><td class="dn2">${d}</td>${rhoFromTest(t,d).map(c=>`<td style="padding:8px 6px;white-space:nowrap;">${rhoCellHTML(c)}</td>`).join('')}</tr>`).join('')+`</tbody></table>`;
+}
 function renderMC(){
   const t=currentTest;
   let h=`<div style="font-size:11px;color:var(--mu);text-align:center;margin-bottom:10px;font-style:italic;">Resistance of Soil (Ω) at Specified Distances Between Electrodes (m)</div>
@@ -987,6 +995,9 @@ function renderMC(){
       <button onclick="insertSpecial('GR')" style="flex:1;padding:6px 4px;font-size:10px;font-weight:700;border-radius:6px;border:1.5px solid #6ee7b7;background:#d1fae5;color:#059669;cursor:pointer;">GR<br><span style="font-weight:400;font-size:9px;">Ground Restriction</span></button>
     </div>
   </div>`;
+
+  // ── Resistivity table — calculated live from the readings above ──
+  h+=`<div style="font-size:11px;color:var(--mu);text-align:center;margin:14px 0 8px;font-style:italic;">Resistivity of Soil (Ω.m) — 2 × π × Distance × Resistance<br><span style="font-size:10px;">In brackets: % variation from the previous value in the same direction</span></div><div class="etw" id="rhoLive" style="margin-bottom:14px;">${rhoTableHTML(t)}</div>`;
 
   // ── Signatures side by side (tester + witness) ──
   const sigBoxStyle='flex:1;min-width:0;background:var(--sf2);border:1.5px solid var(--bd);border-radius:8px;padding:10px;';
@@ -1123,6 +1134,13 @@ window.ur=function(d,s,v){
   }
 
   currentTest.readings[d][s]=v;
+};
+// Recalculate resistivity instantly whenever any reading changes
+const _urBase=window.ur;
+window.ur=function(d,s,v){
+  _urBase(d,s,v);
+  const box=document.getElementById('rhoLive');
+  if(box&&currentTest) box.innerHTML=rhoTableHTML(currentTest);
 };
 // ── Signature Pads (tester + witness) ──
 function initSigPad(canvasId){
@@ -1512,6 +1530,7 @@ window.viewRec=function(i){
       ${usedGR?`<span style="font-size:11px;"><b style="color:#059669;">GR</b> = Ground Restriction</span>`:''}
     </div>`;
   }
+  h+=`<div style="font-size:11px;color:var(--mu);text-align:center;margin:14px 0 8px;font-style:italic;">Resistivity of Soil (Ω.m) — 2 × π × Distance × Resistance<br><span style="font-size:10px;">In brackets: % variation from the previous value in the same direction</span></div><div class="etw">${rhoTableHTML(t)}</div>`;
   if(t.testedBy||t.signature||t.witnessSig){
     h+=`<div style="margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px;">`;
     if(t.testedBy||t.signature){
@@ -1877,7 +1896,7 @@ window.exportSelectedPDF=function(){
   const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
   selectedTests.forEach((t,ti)=>{
     if(ti>0) doc.addPage();
-    buildPDFPage(doc,t);
+    buildPDFPage(doc,t,document.getElementById('incRhoPdf').checked);
   });
   // Footer on each page
   const pageCount=doc.getNumberOfPages();
@@ -1899,7 +1918,7 @@ window.exportPDF=function(i){
   if(!window.jspdf){showToast('PDF library loading, try again',true);return;}
   const {jsPDF}=window.jspdf;
   const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
-  buildPDFPage(doc,t);
+  buildPDFPage(doc,t,document.getElementById('incRhoPdf').checked);
   const pageCount=doc.getNumberOfPages();
   for(let p=1;p<=pageCount;p++){
     doc.setPage(p);
@@ -1913,7 +1932,97 @@ window.exportPDF=function(i){
   showToast('✔ PDF saved!');
 };
 
-function buildPDFPage(doc,t){
+// ─── RESISTIVITY (calculated, never stored) ───────────────────────────────────
+// rho = 2 x pi x distance x resistance  (ohm.m)
+// Bracket = % variation from the previous resistivity value in the same direction.
+// OL / BR / GR and blank cells have no resistivity, so they are skipped when
+// looking for the "previous" value.
+function rhoRow(spacings,getVal){
+  let prev=null;
+  return (spacings||[]).map(sp=>{
+    const raw=String(getVal(sp)??'').trim().toUpperCase();
+    if(['OL','BR','GR'].includes(raw)) return {v:raw,p:'',special:true};
+    const r=/^(\d+\.?\d*|\.\d+)$/.test(raw)?parseFloat(raw):NaN, a=parseFloat(sp);
+    if(!isFinite(r)||!isFinite(a)) return {v:'—',p:'',empty:true};
+    const rho=2*Math.PI*a*r;
+    let p='';
+    if(prev!==null&&prev!==0){
+      const n=((rho-prev)/prev*100).toFixed(1);
+      p='('+(parseFloat(n)===0?'0.0':(n>0?'+':'')+n)+'%)';
+    }
+    prev=rho;
+    return {v:rho.toFixed(2),p};
+  });
+}
+function rhoFromTest(t,dir){
+  const rd=(t.readings||{})[dir]||{};
+  return rhoRow(t.spacings,sp=>{
+    const k=String(sp),u=k.replace(/\./g,'_');
+    return rd[k]!==undefined&&rd[k]!==null&&rd[k]!==''?rd[k]:rd[u];
+  });
+}
+const RHO_COLORS={OL:'#dc2626',BR:'#d97706',GR:'#059669'};
+function rhoCellHTML(c){
+  if(c.empty) return '<span style="color:#9ca3af;">—</span>';
+  if(c.special) return `<b style="color:${RHO_COLORS[c.v]};">${c.v}</b>`;
+  return `<b style="color:#0f4c5c;">${c.v}</b>${c.p?` <span style="font-size:11px;font-weight:400;color:#6b7280;">${c.p}</span>`:''}`;
+}
+// Resistivity table for the PDF. Returns the new y position.
+function pdfRhoTable(doc,t,y,C){
+  const pw=210,mg=14,dirColW=40,rowBottom=282,F=7.5;
+  const sps=t.spacings||[],dirs=t.directions||[];
+  if(!sps.length||!dirs.length) return y;
+  const rows=dirs.map(d=>({d,cells:rhoFromTest(t,d)}));
+  const all=rows.flatMap(r=>r.cells),availW=pw-mg*2-dirColW;
+  doc.setFont('helvetica','normal');doc.setFontSize(F);
+  const wLine=Math.max(...all.map(c=>doc.getTextWidth(c.v+(c.p?' '+c.p:''))))+2.5;
+  const wStack=Math.max(...all.map(c=>Math.max(doc.getTextWidth(c.v),doc.getTextWidth(c.p||''))))+2.5;
+  // Bracket beside the value when it fits, below it when columns are narrow;
+  // very wide tables continue in a second block instead of becoming unreadable.
+  const oneLine=wLine*sps.length<=availW;
+  const maxCols=Math.max(1,Math.floor(availW/wStack));
+  const blocks=oneLine?1:Math.ceil(sps.length/maxCols);
+  const per=Math.ceil(sps.length/blocks),colW=availW/per,rowH=oneLine?7:9.5,headH=7;
+  y+=6;
+  for(let b=0;b<blocks;b++){
+    const from=b*per,cols=sps.slice(from,from+per),tblW=dirColW+colW*cols.length;
+    const head=()=>{
+      doc.setFillColor(...C.tblHeader);doc.rect(mg,y,tblW,headH,'F');
+      doc.setDrawColor(...C.tblBorder);doc.rect(mg,y,tblW,headH,'S');
+      doc.setTextColor(...C.tblHeaderText);doc.setFont('helvetica','bold');doc.setFontSize(8);
+      doc.text('Direction',mg+2,y+4.8);
+      cols.forEach((sp,j)=>doc.text(`${sp} m`,mg+dirColW+j*colW+colW/2,y+4.8,{align:'center'}));
+      y+=headH;
+    };
+    if(y+(b===0?9:0)+headH+rowH>rowBottom){doc.addPage();y=20;}
+    if(b===0){
+      doc.setFont('helvetica','bolditalic');doc.setFontSize(8);doc.setTextColor(80,80,80);
+      doc.text('Resistivity of Soil (Ohm.m) at Specified Distances Between Electrodes (m)',pw/2,y,{align:'center'});
+      doc.setFont('helvetica','normal');doc.setFontSize(6.5);doc.setTextColor(120,120,120);
+      doc.text('Resistivity = 2 x pi x Distance x Resistance.  In brackets: % variation from the previous value in the same direction.',pw/2,y+3.5,{align:'center'});
+      y+=6;
+    }
+    head();
+    rows.forEach((r,ri)=>{
+      if(y+rowH>rowBottom){doc.addPage();y=20;head();}
+      doc.setFillColor(...(ri%2===0?C.tblRowAlt:[255,255,255]));doc.rect(mg,y,tblW,rowH,'F');
+      doc.setDrawColor(...C.tblBorder);doc.rect(mg,y,tblW,rowH,'S');
+      doc.setTextColor(...C.textDark);doc.setFont('helvetica','bold');doc.setFontSize(8);
+      doc.text(r.d,mg+2,y+rowH/2+1.3);
+      doc.setFont('helvetica','normal');doc.setFontSize(F);
+      r.cells.slice(from,from+per).forEach((c,j)=>{
+        const cx=mg+dirColW+j*colW+colW/2;
+        if(oneLine||!c.p) doc.text(c.v+(c.p?' '+c.p:''),cx,y+rowH/2+1.3,{align:'center'});
+        else{doc.text(c.v,cx,y+4,{align:'center'});doc.text(c.p,cx,y+7.6,{align:'center'});}
+      });
+      y+=rowH;
+    });
+    y+=3;
+  }
+  return y;
+}
+
+function buildPDFPage(doc,t,includeRho=false){
   const pw=210,mg=14;
   const PDF_VERSION='v1.0';
   const PDF_VERSION_DATE='01.06.2026';
@@ -2052,6 +2161,9 @@ function buildPDFPage(doc,t){
     if(usedGR){doc.setTextColor(0,120,80);doc.setFont('helvetica','bold');doc.text('GR',lxL,y+5);doc.setFont('helvetica','normal');doc.text(' = Ground Restriction',lxL+5,y+5);}
     y+=10;
   }
+
+  // ── Resistivity table (only when ticked) ──
+  if(includeRho) y=pdfRhoTable(doc,t,y,C);
 
   // ── Remarks ──
   y+=3;

@@ -171,8 +171,8 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
         <div class="fg"><label>Date</label><input type="date" id="testDate"></div>
       </div>
       <div class="fr">
-        <div class="fg"><label>Temp (°C)</label><input type="number" id="temperature" placeholder="" step="0.1" max="50" oninput="if(this.value>50){this.value=50;showToast('Max temperature is 50°C',true);}" onchange="if(!this.value||parseFloat(this.value)>50){this.value=50;}"></div>
-        <div class="fg"><label>Humidity (%)</label><input type="number" id="humidity" placeholder="" min="0" max="100" oninput="if(this.value>100){this.value=100;showToast('Max humidity is 100%',true);}" onchange="if(!this.value||parseFloat(this.value)>100){this.value=100;}"></div>
+        <div class="fg"><label>Temp (°C)</label><input type="number" id="temperature" placeholder="" step="0.1" max="50" oninput="if(this.value>50){this.value=50;showToast('Max temperature is 50°C',true);}" onchange="if(parseFloat(this.value)>50){this.value=50;}"></div>
+        <div class="fg"><label>Humidity (%)</label><input type="number" id="humidity" placeholder="" min="0" max="100" oninput="if(this.value>100){this.value=100;showToast('Max humidity is 100%',true);}" onchange="if(parseFloat(this.value)>100){this.value=100;}"></div>
       </div>
       <div class="fr">
         <div class="fg"><label>City / Village</label><input type="text" id="cityName" placeholder=""></div>
